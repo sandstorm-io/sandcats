@@ -666,7 +666,7 @@ describe("end to end", { concurrency: true, timeout: 60_000 }, () => {
     });
 
     test("1. startup: logs the started line and listens on every port", async () => {
-      assert.match(s.startedLine, new RegExp(`^info started baseDomain=${BASE} db=\\S+ dnsPort=\\d+ pingPort=\\d+ httpsPort=\\d+ httpPort=\\d+ hosts=0$`));
+      assert.match(s.startedLine, new RegExp(`^info started baseDomain=${BASE} db=\\S+ dnsPort=\\d+ dnsTcpPort=\\d+ pingPort=\\d+ httpsPort=\\d+ httpPort=\\d+ hosts=0$`));
       assert.equal(s.ports.dns, instance.dnsPort);
       assert.equal(s.ports.http, instance.httpPort);
       assert.ok(s.ports.ping > 0 && s.ports.https > 0);
