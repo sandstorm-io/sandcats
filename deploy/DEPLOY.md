@@ -84,11 +84,11 @@ Old primary: `sandcats1` (104.197.28.173, reserved address `sandcats1`). Old sec
    `--on-invalid=skip` leaves out `albayt`, whose old registration has no email address.
 5. **Move the address.**
    ```sh
-   gcloud compute instances delete-access-config sandcats1 --project sandstorm-io --zone us-central1-a --access-config-name "<name>"
-   gcloud compute instances delete-access-config sandcats3 --project sandstorm-io --zone us-central1-a --access-config-name "<name>"
+   gcloud compute instances delete-access-config sandcats1 --project sandstorm-io --zone us-central1-a --access-config-name external-nat
+   gcloud compute instances delete-access-config sandcats3 --project sandstorm-io --zone us-central1-a --access-config-name external-nat
    gcloud compute instances add-access-config sandcats3 --project sandstorm-io --zone us-central1-a --address 104.197.28.173
    ```
-   (`gcloud compute instances describe` shows each access config's name.) `sandcats1` is left
+   `sandcats1` is left
    with no external address; give it an ephemeral one if SSH access is still wanted.
 6. **Verify.** DNS from outside for a sample of live hosts; `journalctl -u sandcats -f` on the
    new VM should show matching pings producing nothing, `api.update` and `api.acme-challenge`
