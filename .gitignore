@@ -17,3 +17,8 @@ legacy/sandcats/dev-settings.json
 
 # Production usage data (hostnames, IPs); never commit
 /usage-analysis/
+
+# Rewrite
+/node_modules/
+/data/
+/config.json
