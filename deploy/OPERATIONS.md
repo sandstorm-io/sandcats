@@ -13,22 +13,21 @@ the API, the pings and authoritative DNS for the zone, with all state in one SQL
 
 ## Where things live
 
-These are the intended paths. The deploy notes in this directory are authoritative if they
-differ.
+`DEPLOY.md` in this directory describes how the server is set up.
 
 | What | Where |
 |---|---|
 | Config file | `/etc/sandcats/config.json` |
 | Database | `/var/lib/sandcats/sandcats.db` (the `dbPath` setting), plus `sandcats.db-wal` and `sandcats.db-shm` next to it while it is in use |
 | Service | systemd unit `sandcats` |
-| Code | a checkout of this repository; commands below are run from its top directory |
+| Code | `/opt/sandcats`; commands below are run from there |
 
 The database is the only state. The server keeps nothing in memory between requests, so a
 change made to the database by the admin tool or by `sqlite3` takes effect on the next DNS
 query, ping or API call, with no restart.
 
 Run the admin tool and `sqlite3` as the user that owns the database file (the service's
-user), for example with `sudo -u <service user>`. SQLite creates the `-wal` and `-shm` files
+user), for example with `sudo -u sandcats`. SQLite creates the `-wal` and `-shm` files
 when it opens a database; if root creates them, the service may then be unable to open them.
 
 ## Logs
@@ -340,7 +339,7 @@ sudo systemctl stop sandcats
 cd /var/lib/sandcats
 mkdir -p old && mv sandcats.db* old/           # keep the current files, including -wal and -shm
 cp /path/to/backup/sandcats-YYYY-MM-DD.db sandcats.db
-chown <service user>: sandcats.db              # same owner as before
+chown sandcats: sandcats.db              # same owner as before
 sudo systemctl start sandcats
 ```
 
