@@ -16,19 +16,29 @@ const configPath = process.argv[2] ?? process.env.SANDCATS_CONFIG ?? "/etc/sandc
 const config = loadConfig(configPath);
 const store = new Store(config.dbPath);
 
-// A bug in one request must not take DNS down for everyone. Log and carry on.
+// Startup must succeed completely or fail loudly: a process that is up but missing a listener
+// would look healthy to systemd. So the catch-all handlers below are installed only afterwards.
+async function start() {
+  const dns = await startDnsServer(store, config, log);
+  const ping = await startPingServer(store, config, log);
+  const api = await startApiServers({ store, config, log, mailer: makeMailer(config, log) });
+  const expiry = startExpiryTimer(store, config, log);
+  return { dns, ping, api, expiry };
+}
+const { dns, ping, api, expiry } = await start().catch((err: unknown) => {
+  log.error("startup-failed", { err });
+  process.exit(1);
+});
+
+// Once running, a bug in one request must not take DNS down for everyone. Log and carry on.
 process.on("uncaughtException", (err) => log.error("uncaught-exception", { err }));
 process.on("unhandledRejection", (err) => log.error("unhandled-rejection", { err }));
-
-const dns = await startDnsServer(store, config, log);
-const ping = await startPingServer(store, config, log);
-const api = await startApiServers({ store, config, log, mailer: makeMailer(config, log) });
-const expiry = startExpiryTimer(store, config, log);
 
 log.info("started", {
   baseDomain: config.baseDomain,
   db: config.dbPath,
   dnsPort: dns.udpPort,
+  dnsTcpPort: dns.tcpPort,
   pingPort: ping.port,
   httpsPort: api.httpsPort,
   httpPort: api.httpPort,

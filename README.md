@@ -1,185 +1,112 @@
-# Sandcats dynamic DNS server software
+# Sandcats
 
-This is an open source (Apache License 2.0) software package that can
-be installed on a Linux server that creates a dynamic DNS zone. It
-speaks an API that the Sandstorm server will implement support for, so
-that when people install the Sandstorm personal server platform, they
-can have a DNS zone with dynamic updates.
+Sandcats is the dynamic DNS service behind `sandcats.io`. A Sandstorm server that opts in gets
+a hostname such as `example.sandcats.io`, keeps its address record current by pinging the
+service once a minute and calling an HTTPS API when its IP changes, and uses the same API to
+publish the `_acme-challenge` TXT records it needs for Let's Encrypt certificates. Clients
+authenticate with a self-signed TLS client certificate created by the Sandstorm installer.
 
-It uses the following technologies:
+The service is run as a courtesy for existing Sandstorm users. There is no promise of
+availability.
 
-* Meteor, to access MongoDB and eventually provide a web interface;
+This repository was rewritten in 2026. The 2015 implementation (Meteor, MongoDB, MySQL,
+PowerDNS and nginx) is kept for reference under `legacy/`, and as it was last deployed under
+the git tag `meteor-final`.
 
-* node's dgram support, to allow servers to check in periodically and
-  for us to reply to them to tell them if their IP address has
-  changed;
+## Architecture
 
-* PowerDNS and MySQL, to update a DNS zone with the new IP address of
-  a user.
+One Node.js process, written in TypeScript, serves everything:
 
-[![Build Status](https://travis-ci.org/sandstorm-io/sandcats.svg?branch=master)](https://travis-ci.org/sandstorm-io/sandcats)
+- `src/dns.ts`: authoritative DNS for the zone, over UDP and TCP.
+- `src/ping.ts`: the UDP ping listener that tells clients when their IP has changed.
+- `src/api.ts`: the HTTPS API (`/register`, `/update`, `/acme-challenge`,
+  `/sendrecoverytoken`, `/recover`) and a plain HTTP listener for certbot's webroot.
+- `src/store.ts`: all state, in one SQLite file (`node:sqlite`, WAL mode). Nothing is cached
+  in memory, so edits made to the database while the server runs take effect at once.
+- `src/expiry.ts`: an hourly sweep that drops the address of hosts idle for 90 days.
+- `src/email.ts`: recovery emails through SendGrid.
+- `tools/admin.ts`: command-line administration of the live database.
+- `tools/import-legacy.ts`: builds the database from a `mongoexport` of the old system.
 
-# Alternatives
+`plans/rewrite.md` describes the design, the client protocol that must be preserved, the
+deliberate changes from the old implementation, and the migration plan.
 
-If you want a general-purpose dynamic DNS service to use with your own
-non-Sandstorm server, check out the list below.
+## Requirements
 
-Similarly, if you want to run a dynamic DNS service for the Internet,
-you might prefer the software in the list below. The Sandcats software
-has very few features.
+Node.js 26 or later. Node runs the TypeScript sources directly; there is no build step. The
+only runtime dependency is `dns-packet`. `openssl` is needed to make certificates, and the
+tests use it too.
 
-Other software/services:
-
-* NSUpdate.info: free of cost public service; open source backend.
-
-* duckdns.org: free of cost public service; very responsive
-  maintainers; backend unavailable.
-
-# How to run this: Three ways
-
-## Way 1: Production-style
-
-In production, the following are true:
-
-* We download the latest version of Sandcats from git master and
-  use "meteor build" to package that up into a tidy little directory.
-
-* We use a particular version of nodejs that we download from
-  the nice node people.
-
-* When we want to upgrade, we run `make action-deploy-app`, which
-  means you don't get to enjoy the fun of Meteor auto-reload.
-
-You can simulate production-style by using Vagrant and doing the
-following:
-
-```
-$ vagrant up
-# After vagrant up, you should set up nginx on port 80 & 443
-# within the VM.
-#
-# You can access it as port 8080 & 8443 on the host.
-$ vagrant reload
-# Hilariously, the Vagrant basebox we're using doesn't have
-# systemd by default, so we must reboot into systemd.
-$ vagrant ssh
-# Log in, so you can pick up where it left off.
-$ cd /vagrant
-$ make stage-provision
-# Great! Now surf to localhost:8080 and/or https://localhost:8443/.
+```sh
+npm install
 ```
 
-If you want, you can run some automated tests:
+## Running locally
 
-```
-$ vagrant ssh
-$ cd /vagrant
-$ make action-run-tests
-```
+Copy `deploy/config.example.json` and adjust it, or start from this minimal development
+config. It uses high ports so that no privileges are needed, listens only on 127.0.0.1, keeps
+its files under `data/`, and disables the plain HTTP listener (`httpPort: 0`). With
+`sendgridApiKey` empty (the default), emails are logged instead of sent. `config.json` and
+`data/` are ignored by git.
 
-## Way 2: Using Vagrant, but with code auto-reload
-
-Do something very like the above, but then:
-
-```
-$ sudo service sandcats stop
-$ cd /vagrant/sandcats
-$ meteor run --settings=dev-settings.json
-```
-
-## Way 3: On your own machine, without Vagrant
-
-This will work, but since there are a lot of dependencies, you'll be mostly on your own. Here's the overview:
-
-### Install dependencies
-
-To run this in development mode, install the dependency packages as
-follows:
-
-```
-$ make
-```
-
-This will use the Makefile at the top level of this repository to make
-sure your system has all the needed dependencies. Read that file if
-you are curious what the package needs.
-
-### Configure MySQL database
-
-Here's a manual process you can do:
-
-```
-echo "CREATE DATABASE sandcats_pdns;" | mysql -uroot
-TMPFILE="$(mktemp /tmp/sandcats.XXXXXX)"
-pwgen -s 16 > "$TMPFILE"
-echo "CREATE USER sandcats_pdns IDENTIFIED BY '$(cat $TMPFILE)';" | mysql -uroot
-echo "GRANT ALL on sandcats_pdns.* TO 'sandcats_pdns'@'localhost';" | mysql -uroot
-```
-
-### Create Meteor configuration file
-
-The `sandcats/dev-settings.json` file should contain approximately the following:
-
-```
-{"NS1_HOSTNAME": "ns1.sandcatz.io",
- "NS2_HOSTNAME": "ns2.sandcatz.io",
- "BASE_DOMAIN": "sandcatz.io",
- "POWERDNS_USER": "sandcats_pdns",
- "POWERDNS_DB": "sandcats_pdns",
- "POWERDNS_PASSWORD": "3Rb4k4BQqKr59Ewj",
- "UDP_PING_PORT": 8080
+```sh
+mkdir -p data
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=localhost \
+  -days 365 -keyout data/server.key -out data/server.crt
+cat > config.json <<'EOF'
+{
+  "baseDomain": "sandcats.io",
+  "nameservers": ["sandcats-ns1.sandstorm.io", "sandcats-ns2.sandstorm.io"],
+  "soaMailbox": "hostmaster.sandcats.io",
+  "apexIp": "127.0.0.1",
+  "bindAddress": "127.0.0.1",
+  "dnsPort": 8053,
+  "pingPort": 8080,
+  "httpsPort": 8443,
+  "httpPort": 0,
+  "dbPath": "data/sandcats.db",
+  "tlsCertPath": "data/server.crt",
+  "tlsKeyPath": "data/server.key",
+  "emailFrom": "support@example.com"
 }
+EOF
+node src/main.ts config.json
 ```
 
-If you chose a different database name or password etc., then by all
-means adjust the configuration accordingly.
+`src/config.ts` lists every setting and its default. The config path can also be given in
+`SANDCATS_CONFIG`; without either, `/etc/sandcats/config.json` is used. The server logs one
+line per event to stdout, starting with `info started ...`. SIGHUP reloads the TLS certificate;
+SIGTERM stops it.
 
-### Start the server
+To try it, make a client certificate as the Sandstorm installer would, register a hostname,
+and look it up:
 
+```sh
+openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=client -days 3650 \
+  -keyout data/client.key -out data/client.crt
+curl -k --cert data/client.crt --key data/client.key -H 'X-Sand: cats' \
+  -d rawHostname=alice -d email=alice@example.com https://127.0.0.1:8443/register
+dig @127.0.0.1 -p 8053 +short alice.sandcats.io
+node tools/admin.ts --config config.json show alice
 ```
-$ cd sandcats
-$ meteor run --settings dev-settings.json
+
+## Tests
+
+```sh
+npm test            # all tests, with node:test
+npm run typecheck   # tsc --noEmit
 ```
 
-# Roadmap for sandcats & sandstorm
+`test/e2e.test.ts` starts `src/main.ts` as a separate process on temporary files and drives it
+through real sockets and the command-line tools. The other test files cover one module each.
 
-## Version 1
+## Administration
 
-* The Sandstorm installer should be able to register a domain using
-  against the Sandcats software. The Sandstorm installer needs to be
-  able to generate a client certificate. If the `openssl` command is
-  not installed, and /usr/bin/apt-get exists, ask if the user wants to
-  install it.
+`deploy/OPERATIONS.md` covers running the service: where things live, logs, the admin tool
+(`node tools/admin.ts --help`) with worked examples, the database schema, raw SQL for anything
+the tool does not cover, idle expiry, backups, and importing from the legacy system.
+`deploy/sandcats.service` is the systemd unit.
 
-* Version 1 stores email addresses, but it does not verify them for now.
+## License
 
-* The Sandcats web app has no meaningful web interface.
-
-## Version 2
-
-* The Sandstorm shell will offer a user interface that asks people to
-  confirm their email address so they can recover their domain name if
-  they lose the private key they use to do updates. The shell will
-  have a button that says, "Click here to confirm your Sandcats
-  account," and when they click it, the shell will generate a random
-  number and tell them to wait for a confirmation email that the
-  Sandcats server will send them, and then once they click that
-  confirmation email, the Sandcats server will prompt them to enter
-  the number, and when they do, Sandcats will believe that they
-  confirmed their email address. (Question: How will the Sandstorm
-  shell know that the user actually did the email confirmation?)
-
-* The Sandstorm installer can offer users the ability to use a name
-  they already registered. This will use an email confirmation-based
-  flow to let them recover control of the name.
-
-    * Particularly, if they try to use a name that was already
-      registered, and either the host hasn't checked-in recently or
-      this client has the same IP as the host's last checked-in IP
-      address, then in the installer, print a random number and also
-      secretly sends its registration info to the Sandcats server. It
-      also tells them to wait for an email, into which to type that
-      number. Once they type that number, and this action by itself is
-      what makes the new address record take place. Therefore, the
-      Sandstorm installer just says, "Press enter once you've completed
-      that, or Ctrl-C to interrupt the install."
+Apache License 2.0. See `LICENSE`.
