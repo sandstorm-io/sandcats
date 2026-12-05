@@ -1,0 +1,18 @@
+{
+  "baseDomain": "sandcats.io",
+  "nameservers": ["sandcats-ns1.sandstorm.io", "sandcats-ns2.sandstorm.io"],
+  "soaMailbox": "hostmaster.sandcats.io",
+  "apexIp": "104.197.28.173",
+  "staticRecords": [
+    { "name": "sandcats.io", "type": "MX", "priority": 10, "value": "mx.sendgrid.net" },
+    { "name": "em7236.sandcats.io", "type": "CNAME", "value": "u1165924.wl175.sendgrid.net" },
+    { "name": "s1._domainkey.sandcats.io", "type": "CNAME", "value": "s1.domainkey.u1165924.wl175.sendgrid.net" },
+    { "name": "s2._domainkey.sandcats.io", "type": "CNAME", "value": "s2.domainkey.u1165924.wl175.sendgrid.net" }
+  ],
+  "dbPath": "/var/lib/sandcats/sandcats.db",
+  "tlsCertPath": "/etc/letsencrypt/live/sandcats.io/fullchain.pem",
+  "tlsKeyPath": "/etc/letsencrypt/live/sandcats.io/privkey.pem",
+  "acmeWebroot": "/var/lib/sandcats/acme-webroot",
+  "sendgridApiKey": "",
+  "emailFrom": "support@sandstorm.io"
+}

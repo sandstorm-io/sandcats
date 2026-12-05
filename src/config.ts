@@ -40,7 +40,10 @@ export interface Config {
   /** PEM files for the HTTPS listener. Re-read on SIGHUP. */
   tlsCertPath: string;
   tlsKeyPath: string;
-  /** Directory served at /.well-known/acme-challenge/ on the HTTP listener. Empty disables it. */
+  /**
+   * certbot webroot (its -w option). Files under <acmeWebroot>/.well-known/acme-challenge/ are
+   * served on the HTTP listener. Empty disables it.
+   */
   acmeWebroot: string;
   /** Directory holding terms.html, privacy.html and the email templates. */
   staticDir: string;
@@ -93,6 +96,18 @@ export function makeConfig(partial: Partial<Config>): Config {
     throw new Error("config: nameservers must be a non-empty array");
   }
   config.baseDomain = config.baseDomain.toLowerCase().replace(/\.$/, "");
+  for (const record of config.staticRecords) {
+    record.name = record.name.toLowerCase().replace(/\.$/, "");
+    const inZone =
+      record.name === config.baseDomain || record.name.endsWith("." + config.baseDomain);
+    if (!inZone) {
+      throw new Error(`config: static record "${record.name}" is outside ${config.baseDomain}`);
+    }
+    // A CNAME replaces every other record at its name, which at the apex means SOA and NS.
+    if (record.type === "CNAME" && record.name === config.baseDomain) {
+      throw new Error("config: a CNAME record is not allowed at the zone apex");
+    }
+  }
   return config;
 }
 
