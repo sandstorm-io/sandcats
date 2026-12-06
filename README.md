@@ -56,7 +56,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj 
 cat > config.json <<'EOF'
 {
   "baseDomain": "sandcats.io",
-  "nameservers": ["sandcats-ns1.sandstorm.io", "sandcats-ns2.sandstorm.io"],
+  "nameservers": ["sandcats-ns1.sandstorm.io"],
   "soaMailbox": "hostmaster.sandcats.io",
   "apexIp": "127.0.0.1",
   "bindAddress": "127.0.0.1",

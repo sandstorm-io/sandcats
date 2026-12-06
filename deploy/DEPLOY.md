@@ -45,11 +45,11 @@ registered hosts.
 
 ## The server's own certificate
 
-Until cutover the VM holds a copy of the certificate from the old server (expires
-2027-01-29). After cutover, when `sandcats.io` points at this VM:
+Issued by certbot with the webroot method, set up once like this (certbot's account was
+registered without an email address):
 
 ```sh
-sudo certbot certonly --webroot -w /var/lib/sandcats/acme-webroot -d sandcats.io \
+sudo certbot certonly --agree-tos --register-unsafely-without-email --webroot -w /var/lib/sandcats/acme-webroot -d sandcats.io \
   --deploy-hook 'install -m 644 "$RENEWED_LINEAGE/fullchain.pem" /etc/sandcats/tls/fullchain.pem && install -m 640 -g sandcats "$RENEWED_LINEAGE/privkey.pem" /etc/sandcats/tls/privkey.pem && systemctl reload sandcats'
 sudo certbot renew --dry-run
 ```
@@ -57,47 +57,36 @@ sudo certbot renew --dry-run
 Debian's certbot package installs a systemd timer that renews automatically. The deploy hook
 copies the new files to where the service reads them and sends it SIGHUP.
 
-## Cutover from the 2015 deployment (one time)
+## Cutover from the 2015 deployment (done 2026-12-06)
 
-Old primary: `sandcats1` (104.197.28.173, reserved address `sandcats1`). Old secondary:
-`sandcats2` (107.178.211.241).
+Kept as a record. The old primary was `sandcats1` (Meteor, MongoDB, MySQL, PowerDNS, nginx) on
+104.197.28.173; the old secondary was `sandcats2` on 107.178.211.241.
 
-1. **Retire the secondary, at least a day ahead.** In Cloudflare, zone `sandstorm.io`, change
-   the A record `sandcats-ns2` to 104.197.28.173. A day later, stop `sandcats2`. It serves a
-   replica of the old database and must not be answering queries after cutover.
-2. **Rehearse.** Export and import as in step 4 without stopping anything, then compare DNS:
-   ```sh
-   node tools/compare-dns.ts --old 104.197.28.173 --new <vm address> --queries <file>
-   ```
-   Expected differences only: stale `_acme-challenge` TXT records (not imported), `kenton`,
-   `albayt`, and hosts whose address changed in between.
-3. **Stop writes on the old server:** `ssh sandcats.io sudo systemctl stop sandcats`. PowerDNS
-   keeps answering queries.
-4. **Export and import.**
-   ```sh
-   ssh sandcats.io 'mongoexport --db sandcats_mongo --collection userRegistrations' > users.json
-   node tools/import-legacy.ts --input users.json --output sandcats.db --on-invalid=skip
-   ssh kenton@<vm> 'sudo systemctl stop sandcats'
-   cat sandcats.db | ssh kenton@<vm> 'sudo rm -f /var/lib/sandcats/sandcats.db-wal /var/lib/sandcats/sandcats.db-shm && sudo install -m 640 -o sandcats -g sandcats /dev/stdin /var/lib/sandcats/sandcats.db && sudo systemctl start sandcats'
-   ssh kenton@<vm> 'cd /opt/sandcats && sudo -u sandcats node tools/admin.ts clear-ip kenton --note "address was NULL in the old DNS"'
-   ```
-   `--on-invalid=skip` leaves out `albayt`, whose old registration has no email address.
-5. **Move the address.**
-   ```sh
-   gcloud compute instances delete-access-config sandcats1 --project sandstorm-io --zone us-central1-a --access-config-name external-nat
-   gcloud compute instances delete-access-config sandcats3 --project sandstorm-io --zone us-central1-a --access-config-name external-nat
-   gcloud compute instances add-access-config sandcats3 --project sandstorm-io --zone us-central1-a --address 104.197.28.173
-   ```
-   `sandcats1` is left
-   with no external address; give it an ephemeral one if SSH access is still wanted.
-6. **Verify.** DNS from outside for a sample of live hosts; `journalctl -u sandcats -f` on the
-   new VM should show matching pings producing nothing, `api.update` and `api.acme-challenge`
-   lines with status 200, and no errors.
-7. **Certificate.** Run the certbot commands above.
-8. **Real-client checks**, as listed in `plans/rewrite.md` under Testing.
+What was done, in order:
 
-**Rollback:** move the address back to `sandcats1` (the reverse of step 5) and
-`sudo systemctl start sandcats` there.
+1. `sandcats2` was stopped. It served a replica of the old database.
+2. The old app on `sandcats1` was stopped, `userRegistrations` exported with `mongoexport`,
+   converted with `tools/import-legacy.ts --on-invalid=skip` and installed on `sandcats3`.
+   One registration (`albayt`) had no email address and was not imported.
+   `tools/compare-dns.ts` against the old server showed only expected differences.
+3. The reserved address 104.197.28.173 was moved from `sandcats1` to `sandcats3` by deleting
+   and re-adding access configs. It took about a minute before the address answered again.
+4. certbot was set up as described above.
+5. A stock Sandstorm install on a throwaway VM registered a name, obtained a Let's Encrypt
+   certificate, followed an address change and recovered its name with a new key.
 
-**Afterwards:** stop `sandcats1`; a month later delete `sandcats1` and `sandcats2` and release
-the addresses `sandcats2` and `sandcats-dev`.
+Two things found on the day:
+
+- **Nameserver glue.** The `.io` registry holds address records for the nameserver names
+  (they are under `.io` themselves), separate from the A records in the `sandstorm.io` zone.
+  The one for `sandcats-ns2.sandstorm.io` still pointed at `sandcats2`, and cannot be edited
+  because Cloudflare Registrar, which holds `sandstorm.io`, has no interface for it. So
+  `sandcats.io` is now delegated (at Porkbun) to `sandcats-ns1.sandstorm.io` alone, whose
+  registry address is 104.197.28.173. **That address must not change** without first
+  re-delegating `sandcats.io` to a nameserver name whose address can be set.
+- **Challenge clearing.** Sandstorm clears its ACME challenge records before the second of
+  its two challenges has been checked, which only worked because PowerDNS served deleted
+  records from cache. See `txtClearGraceSeconds` in `src/config.ts`.
+
+**Afterwards:** `sandcats1` and `sandcats2` are stopped. Once nothing is expected from them
+(a month), delete both and release the addresses `sandcats2` and `sandcats-dev`.

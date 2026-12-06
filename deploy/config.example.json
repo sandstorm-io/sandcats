@@ -1,6 +1,6 @@
 {
   "baseDomain": "sandcats.io",
-  "nameservers": ["sandcats-ns1.sandstorm.io", "sandcats-ns2.sandstorm.io"],
+  "nameservers": ["sandcats-ns1.sandstorm.io"],
   "soaMailbox": "hostmaster.sandcats.io",
   "apexIp": "104.197.28.173",
   "staticRecords": [
