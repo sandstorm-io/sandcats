@@ -207,6 +207,7 @@ async function makeInstance(name: string, overrides: Record<string, unknown> = {
     apexIp: APEX_IP,
     staticRecords: [{ name: BASE, type: "MX", priority: 10, value: "mx.sendgrid.net" }],
     bindAddress: "127.0.0.1",
+    txtClearGraceSeconds: 2,
     dnsPort: instance.dnsPort,
     pingPort: 0,
     httpsPort: 0,
@@ -716,7 +717,11 @@ describe("end to end", { concurrency: true, timeout: 60_000 }, () => {
       await assertOk(acme(s, "alice", certs.alice, "challenge-one"), "Update successful.");
       await assertOk(acme(s, "alice", certs.alice, "challenge-two"), "Update successful.");
       await assertTxt(s, "alice", ["challenge-one", "challenge-two"]);
+      // Clearing takes effect only after the grace period: Sandstorm clears as soon as its
+      // first challenge has validated, before the second has been checked.
       await assertOk(acme(s, "alice", certs.alice), "Update successful.");
+      await assertTxt(s, "alice", ["challenge-one", "challenge-two"]);
+      await new Promise((resolve) => setTimeout(resolve, 2100));
       await assertTxt(s, "alice", []);
     });
 

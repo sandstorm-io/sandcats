@@ -531,13 +531,22 @@ describe("API", () => {
     // The IP is not touched.
     assert.equal(h.store.getHost("alice")?.ip, "10.0.0.1");
 
-    // No value: remove them all. An empty value means the same.
+    // No value: remove them all, but only after the grace period. Sandstorm clears as soon
+    // as its first challenge has validated, before the second has been checked.
     r = await call(h, "/acme-challenge", { key: 1, fields: { rawHostname: "alice" } });
     assert.equal(r.status, 200, r.body);
+    assert.deepEqual(h.store.getTxt("alice"), ["first-value", "second value ~"]);
+    h.clock.now += h.config.txtClearGraceSeconds - 1;
+    assert.deepEqual(h.store.getTxt("alice"), ["first-value", "second value ~"]);
+    h.clock.now += 1;
     assert.deepEqual(h.store.getTxt("alice"), []);
+
+    // An empty value means the same.
     await call(h, "/acme-challenge", { key: 1, fields: { rawHostname: "alice", value: "v" } });
     r = await call(h, "/acme-challenge", { key: 1, fields: { rawHostname: "alice", value: "" } });
     assert.equal(r.status, 200, r.body);
+    assert.deepEqual(h.store.getTxt("alice"), ["v"]);
+    h.clock.now += h.config.txtClearGraceSeconds;
     assert.deepEqual(h.store.getTxt("alice"), []);
   });
 

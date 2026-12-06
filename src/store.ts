@@ -59,7 +59,8 @@ CREATE INDEX IF NOT EXISTS hosts_ip ON hosts (ip);
 CREATE TABLE IF NOT EXISTS acme_txt (
   hostname TEXT NOT NULL REFERENCES hosts (hostname) ON DELETE CASCADE,
   value    TEXT NOT NULL,
-  created  INTEGER NOT NULL
+  created  INTEGER NOT NULL,
+  remove_at INTEGER
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS acme_txt_hostname ON acme_txt (hostname);
@@ -107,6 +108,11 @@ export class Store {
     this.db.exec("PRAGMA foreign_keys = ON");
     this.db.exec("PRAGMA busy_timeout = 5000");
     this.db.exec(SCHEMA);
+    // Databases created before remove_at existed.
+    const columns = this.db.prepare("PRAGMA table_info(acme_txt)").all() as Row[];
+    if (!columns.some((column) => column.name === "remove_at")) {
+      this.db.exec("ALTER TABLE acme_txt ADD COLUMN remove_at INTEGER");
+    }
   }
 
   close(): void {
@@ -149,9 +155,10 @@ export class Store {
 
   /** TXT values currently published at _acme-challenge.<hostname>. */
   getTxt(hostname: string): string[] {
-    const rows = this.sql("SELECT value FROM acme_txt WHERE hostname = ? ORDER BY rowid").all(
-      hostname,
-    ) as Row[];
+    const rows = this.sql(
+      `SELECT value FROM acme_txt
+       WHERE hostname = ? AND (remove_at IS NULL OR remove_at > ?) ORDER BY rowid`,
+    ).all(hostname, this.now()) as Row[];
     return rows.map((row) => row.value as string);
   }
 
@@ -187,6 +194,10 @@ export class Store {
   }
 
   addTxt(hostname: string, value: string): void {
+    this.sql("DELETE FROM acme_txt WHERE hostname = ? AND remove_at <= ?").run(
+      hostname,
+      this.now(),
+    );
     this.sql("INSERT INTO acme_txt (hostname, value, created) VALUES (?, ?, ?)").run(
       hostname,
       value,
@@ -194,8 +205,25 @@ export class Store {
     );
   }
 
+  /** Delete the host's TXT records immediately. */
   clearTxt(hostname: string): void {
     this.sql("DELETE FROM acme_txt WHERE hostname = ?").run(hostname);
+  }
+
+  /**
+   * Stop publishing the host's current TXT records `graceSeconds` from now. Records added
+   * later are not affected.
+   *
+   * This is what a client's request to clear its challenges does. Sandstorm asks for all
+   * challenges to be cleared as soon as the first of its two (host and *.host) has validated,
+   * and only then has the second one checked. That worked against the 2015 server because
+   * PowerDNS went on serving deleted records from its cache for a while, so the delay here is
+   * required for certificate issuance to work at all.
+   */
+  retireTxt(hostname: string, graceSeconds: number): void {
+    this.sql(
+      "UPDATE acme_txt SET remove_at = ? WHERE hostname = ? AND remove_at IS NULL",
+    ).run(this.now() + graceSeconds, hostname);
   }
 
   setRecoveryToken(hostname: string, token: string): void {
@@ -235,10 +263,15 @@ export class Store {
     });
   }
 
-  /** Delete TXT records older than `maxAgeSeconds`. Returns how many were deleted. */
+  /**
+   * Delete TXT records older than `maxAgeSeconds` and those whose removal time has passed.
+   * Returns how many were deleted.
+   */
   expireTxt(maxAgeSeconds: number): number {
-    const result = this.sql("DELETE FROM acme_txt WHERE created < ?").run(
-      this.now() - maxAgeSeconds,
+    const now = this.now();
+    const result = this.sql("DELETE FROM acme_txt WHERE created < ? OR remove_at <= ?").run(
+      now - maxAgeSeconds,
+      now,
     );
     return Number(result.changes);
   }

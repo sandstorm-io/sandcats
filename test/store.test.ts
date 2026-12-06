@@ -78,6 +78,47 @@ test("TXT records accumulate, clear, and expire", () => {
   assert.deepEqual(store.getTxt("alice"), []);
 });
 
+test("retired TXT records stay published for the grace period only", () => {
+  const { store, clock } = makeStore();
+  store.createHost({ hostname: "alice", pubkey: KEY_A, email: "a@example.com", ip: "1.2.3.4" });
+  store.addTxt("alice", "one");
+  store.addTxt("alice", "two");
+  store.retireTxt("alice", 120);
+  assert.deepEqual(store.getTxt("alice"), ["one", "two"]);
+
+  // A record added after the clear is not affected by it.
+  clock.now += 60;
+  store.addTxt("alice", "three");
+  assert.deepEqual(store.getTxt("alice"), ["one", "two", "three"]);
+
+  clock.now += 60;
+  assert.deepEqual(store.getTxt("alice"), ["three"]);
+  assert.equal(store.expireTxt(86400), 2);
+  assert.deepEqual(store.getTxt("alice"), ["three"]);
+
+  // Adding again tidies up lapsed records for that host.
+  store.retireTxt("alice", 120);
+  clock.now += 121;
+  store.addTxt("alice", "four");
+  assert.equal(store.stats().txtRecords, 1);
+});
+
+test("a database without the remove_at column is upgraded", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const path = mkdtempSync(tmpdir() + "/sandcats-store-") + "/old.db";
+  const old = new DatabaseSync(path);
+  old.exec(`CREATE TABLE acme_txt (hostname TEXT NOT NULL, value TEXT NOT NULL, created INTEGER NOT NULL) STRICT`);
+  old.close();
+  const store = new Store(path);
+  store.createHost({ hostname: "alice", pubkey: KEY_A, email: "a@example.com", ip: null });
+  store.addTxt("alice", "one");
+  store.retireTxt("alice", 120);
+  assert.deepEqual(store.getTxt("alice"), ["one"]);
+  store.close();
+});
+
 test("recovery replaces the key and clears the token", () => {
   const { store } = makeStore();
   store.createHost({ hostname: "alice", pubkey: KEY_A, email: "a@example.com", ip: "1.2.3.4" });

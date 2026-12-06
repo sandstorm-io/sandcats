@@ -56,6 +56,12 @@ export interface Config {
   docsUrl: string;
   /** Hosts with no activity for this many days have their IP dropped. */
   idleDays: number;
+  /**
+   * How long challenge TXT records stay published after the client asks to clear them. Must
+   * not be 0: Sandstorm clears its challenges before the second one has been checked, and
+   * relied on the old PowerDNS caches (roughly 20 to 90 seconds) to keep them visible.
+   */
+  txtClearGraceSeconds: number;
 }
 
 const DEFAULTS: Partial<Config> = {
@@ -71,6 +77,7 @@ const DEFAULTS: Partial<Config> = {
   sendgridApiKey: "",
   docsUrl: "https://docs.sandstorm.io/en/latest/administering/sandcats/",
   idleDays: 90,
+  txtClearGraceSeconds: 120,
 };
 
 const REQUIRED: (keyof Config)[] = [

@@ -267,14 +267,15 @@ export function makeRequestHandler(deps: ApiDeps): (request: ApiRequest) => Prom
     if (denied) return denied;
 
     // With a value, add a TXT record alongside any existing ones: a certificate for both
-    // host and *.host needs two challenges at once. Without, the client is cleaning up and
-    // wants them all gone.
+    // host and *.host needs two challenges at once. Without, the client is cleaning up, but
+    // it does so before its second challenge has been checked, so the records must stay up
+    // for a while longer (see Store.retireTxt).
     let reason: string;
     if (values.value !== "") {
       store.addTxt(values.rawHostname, values.value);
       reason = "added";
     } else {
-      store.clearTxt(values.rawHostname);
+      store.retireTxt(values.rawHostname, config.txtClearGraceSeconds);
       reason = "cleared";
     }
     store.touch(values.rawHostname);
